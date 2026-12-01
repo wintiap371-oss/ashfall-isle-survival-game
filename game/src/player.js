@@ -1,129 +1,170 @@
-// player.js — karakter castaway: gerak, animasi, serang obor, gather, damage.
-// Karakter digambar BESAR (1,6x dari v1) agar langsung jadi pusat perhatian.
+// player.js — the castaway: movement, torch/spear attacks, gathering,
+// eating and crafting. The player carries the 6 resources plus the two
+// consumables (stew, bandage) and the gear (torch, spear).
+import { WORLD_W, WORLD_H, nearestNode, NODE_LABEL, NODE_INV, NODE_RESPAWN, collideWalls } from './world.js';
+import { recipeByKey, applyCraft } from './craft.js';
+import { damageEnemy, sweepDeadEnemies } from './enemy.js';
 
-export const PLAYER_SPEED = 215;
-export const PLAYER_RADIUS = 24;
+export const PLAYER_SPEED = 175;
+export const GATHER_REACH = 78;
 
-export function createCastawayPlayer(x, y) {
+export function createPlayer() {
   return {
-    x, y, vx: 0, vy: 0, face: 1, moving: false,
-    animT: 0, swingT: 0, swingDir: 1, gatherT: 0, hurtT: 0,
-    torchOn: true, torchFuel: 100, attackCooldown: 0
+    x: WORLD_W / 2,
+    y: WORLD_H / 2,
+    hp: 100,
+    maxHp: 100,
+    hunger: 100,
+    maxHunger: 100,
+    // The 6 resources.
+    wood: 0,
+    stone: 0,
+    berry: 0,
+    fiber: 0,
+    flint: 0,
+    herb: 0,
+    // Consumables and gear.
+    stew: 0,
+    bandage: 0,
+    torch: 'none', // 'none' | 'torch' | 'bigtorch'
+    spear: false,
+    // Facing angle (radians) and the swing animation timer.
+    face: -Math.PI / 2,
+    swing: 0,
+    swingT: 0,
+    moving: false,
+    stepT: 0,
   };
 }
 
-export function updateCastawayPlayer(state, dt) {
+// Attack reach and damage depend on the weapon in hand.
+export function weaponStats(p) {
+  return p.spear ? { range: 95, dmg: 20 } : { range: 58, dmg: 10 };
+}
+
+// One frame of player action. `input` is the createInput() handle,
+// `hud` carries the craft panel's open/closed state.
+export function updatePlayer(state, input, dt) {
   const p = state.player;
-  if (state.over) return;
-  const k = state.keys;
-  let mx = 0, my = 0;
-  if (k['KeyW'] || k['ArrowUp']) my -= 1;
-  if (k['KeyS'] || k['ArrowDown']) my += 1;
-  if (k['KeyA'] || k['ArrowLeft']) mx -= 1;
-  if (k['KeyD'] || k['ArrowRight']) mx += 1;
-  const len = Math.hypot(mx, my) || 1;
-  p.moving = (mx !== 0 || my !== 0);
-  p.vx = (mx / len) * PLAYER_SPEED;
-  p.vy = (my / len) * PLAYER_SPEED;
-  p.x += p.vx * dt;
-  p.y += p.vy * dt;
-  p.x = Math.max(60, Math.min(2540, p.x));
-  p.y = Math.max(330, Math.min(1840, p.y));
-  if (mx !== 0) p.face = mx > 0 ? 1 : -1;
-  p.animT += dt * (p.moving ? 11 : 4);
+  if (state.status !== 'playing') return;
+
+  // --- Movement (WASD / arrows) -------------------------------------
+  let mx = 0;
+  let my = 0;
+  if (input.down('KeyW') || input.down('ArrowUp')) my -= 1;
+  if (input.down('KeyS') || input.down('ArrowDown')) my += 1;
+  if (input.down('KeyA') || input.down('ArrowLeft')) mx -= 1;
+  if (input.down('KeyD') || input.down('ArrowRight')) mx += 1;
+  p.moving = mx !== 0 || my !== 0;
+  if (p.moving) {
+    const len = Math.hypot(mx, my);
+    p.x += (mx / len) * PLAYER_SPEED * dt;
+    p.y += (my / len) * PLAYER_SPEED * dt;
+    p.face = Math.atan2(my, mx);
+    p.stepT += dt;
+  }
+  // The mouse aims the swing: face the cursor when it moves.
+  const cam = state.camera;
+  const wx = cam.x + input.mouse.x;
+  const wy = cam.y + input.mouse.y;
+  if (input.mouse.over && Math.hypot(wx - p.x, wy - p.y) > 60) {
+    p.face = Math.atan2(wy - p.y, wx - p.x);
+  }
+  // Walls and the island edge stop the player.
+  const fixed = collideWalls(state.world, p.x, p.y, 18);
+  p.x = fixed[0];
+  p.y = fixed[1];
+  p.x = Math.max(24, Math.min(WORLD_W - 24, p.x));
+  p.y = Math.max(24, Math.min(WORLD_H - 24, p.y));
+
+  // --- Attack (Space or click) --------------------------------------
+  // Read the click first so a pending click is never eaten by the Space check.
+  const clicked = input.consumeClick();
   if (p.swingT > 0) p.swingT -= dt;
-  if (p.gatherT > 0) p.gatherT -= dt;
-  if (p.hurtT > 0) p.hurtT -= dt;
-  if (p.attackCooldown > 0) p.attackCooldown -= dt;
-  if (p.torchOn && p.torchFuel > 0) {
-    p.torchFuel -= dt * 0.55;
-    if (p.torchFuel <= 0) { p.torchFuel = 0; p.torchOn = false; }
+  if ((input.pressed('Space') || clicked) && p.swingT <= 0) {
+    p.swing = 1;
+    p.swingT = 0.32;
+    const w = weaponStats(p);
+    let hitAny = false;
+    for (const e of state.enemies) {
+      const d = Math.hypot(e.x - p.x, e.y - p.y);
+      if (d > w.range + e.r) continue;
+      const ang = Math.atan2(e.y - p.y, e.x - p.x);
+      let diff = Math.abs(ang - p.face);
+      if (diff > Math.PI) diff = Math.PI * 2 - diff;
+      if (diff > 1.15) continue; // outside the swing arc
+      hitAny = true;
+      damageEnemy(state, e, w.dmg);
+    }
+    sweepDeadEnemies(state);
+    state.sfx.swing();
+    if (hitAny) state.sfx.hit();
   }
-}
+  if (p.swing > 0) p.swing = Math.max(0, p.swing - dt / 0.32);
 
-export function playerTorchSwing(state) {
-  const p = state.player;
-  if (state.over || p.attackCooldown > 0) return false;
-  p.swingT = 0.34; p.attackCooldown = 0.42;
-  p.swingDir = p.face;
-  return true;
-}
+  // --- Gather (E) ----------------------------------------------------
+  if (input.pressed('KeyE')) {
+    const node = nearestNode(state.world, p.x, p.y, GATHER_REACH);
+    if (node) {
+      const inv = NODE_INV[node.kind];
+      p[inv] += node.amount;
+      node.regrow = NODE_RESPAWN[node.kind];
+      state.stats.gathered += node.amount;
+      if (inv === 'wood') state.stats.woodGathered += node.amount;
+      state.floats.push({
+        x: node.x,
+        y: node.y - 26,
+        text: `+${node.amount} ${NODE_LABEL[node.kind]}`,
+        color: '#ffe9a8',
+        t: 0,
+        life: 1,
+      });
+      state.sfx.pickup();
+    }
+  }
 
-export function playerTakeDamage(state, amount) {
-  const p = state.player;
-  if (state.over || p.hurtT > 0.25) return;
-  p.hurtT = 0.6;
-  state.health = Math.max(0, state.health - amount);
-  state.shake = Math.max(state.shake, 7);
-  state.flash = 0.45;
-}
+  // --- Eat and heal ---------------------------------------------------
+  if (input.pressed('KeyF') && p.berry > 0 && p.hunger < p.maxHunger) {
+    p.berry--;
+    p.hunger = Math.min(p.maxHunger, p.hunger + 25);
+    state.sfx.eat();
+    state.floats.push({ x: p.x, y: p.y - 30, text: '+25 Hunger', color: '#ffb347', t: 0, life: 1 });
+  }
+  if (input.pressed('KeyG') && p.stew > 0 && p.hunger < p.maxHunger) {
+    p.stew--;
+    p.hunger = Math.min(p.maxHunger, p.hunger + 50);
+    state.sfx.eat();
+    state.floats.push({ x: p.x, y: p.y - 30, text: '+50 Hunger', color: '#ffb347', t: 0, life: 1 });
+  }
+  if (input.pressed('KeyH') && p.bandage > 0 && p.hp < p.maxHp) {
+    p.bandage--;
+    p.hp = Math.min(p.maxHp, p.hp + 30);
+    state.sfx.eat();
+    state.floats.push({ x: p.x, y: p.y - 30, text: '+30 Health', color: '#7ddc7d', t: 0, life: 1 });
+  }
 
-export function drawCastawayPlayer(ctx, state, cam, t) {
-  const p = state.player;
-  const sx = p.x - cam.x, sy = p.y - cam.y;
-  const bob = p.moving ? Math.sin(p.animT) * 3 : Math.sin(p.animT * 0.7) * 1.2;
-  const hurt = p.hurtT > 0;
-  ctx.save();
-  ctx.translate(sx, sy);
-  if (hurt && Math.floor(t * 18) % 2 === 0) ctx.globalAlpha = 0.45;
-  // Bayangan.
-  ctx.fillStyle = 'rgba(0,0,0,0.35)';
-  ctx.beginPath(); ctx.ellipse(0, 20, 22, 8, 0, 0, Math.PI * 2); ctx.fill();
-  // Kaki (animasi jalan).
-  const step = p.moving ? Math.sin(p.animT) * 7 : 0;
-  ctx.fillStyle = '#3a2412';
-  ctx.fillRect(-11 + step, 8, 9, 14);
-  ctx.fillRect(2 - step, 8, 9, 14);
-  // Badan: tunik cokelat hangat + sabuk.
-  ctx.fillStyle = '#8a5a2b';
-  ctx.beginPath();
-  ctx.moveTo(-17, -16); ctx.quadraticCurveTo(0, -24 + bob * 0.4, 17, -16);
-  ctx.lineTo(15, 10); ctx.lineTo(-15, 10); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = '#5a3a1e';
-  ctx.fillRect(-16, -2, 32, 5);
-  ctx.fillStyle = '#ffd76a';
-  ctx.fillRect(-4, -2, 8, 5);
-  // Kepala + rambut + bandana merah (ciri khas).
-  ctx.fillStyle = '#e8b98a';
-  ctx.beginPath(); ctx.arc(0, -26 + bob * 0.4, 12, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#2e1a0c';
-  ctx.beginPath(); ctx.arc(0, -29 + bob * 0.4, 12, Math.PI, 0); ctx.fill();
-  ctx.fillStyle = '#d92b2b';
-  ctx.fillRect(-12, -32 + bob * 0.4, 24, 5);
-  ctx.fillRect(10 * p.face, -32 + bob * 0.4, 9, 4);
-  // Mata (menghadap arah gerak).
-  ctx.fillStyle = '#1a1210';
-  ctx.beginPath(); ctx.arc(4 * p.face, -26 + bob * 0.4, 2, 0, Math.PI * 2); ctx.fill();
-  // Lengan + obor (selalu di tangan, cahaya oranye).
-  const armSwing = p.swingT > 0 ? Math.sin((0.34 - p.swingT) / 0.34 * Math.PI) * 1.1 : 0;
-  const torchX = 20 * p.face, torchY = -12 + bob * 0.4 - armSwing * 8;
-  ctx.strokeStyle = '#6b4423'; ctx.lineWidth = 5; ctx.lineCap = 'round';
-  ctx.beginPath(); ctx.moveTo(8 * p.face, -12 + bob * 0.4); ctx.lineTo(torchX, torchY); ctx.stroke();
-  if (p.torchOn) {
-    const fl = 1 + Math.sin(t * 9) * 0.18 + Math.sin(t * 23) * 0.08;
-    ctx.fillStyle = '#ff7a1f';
-    ctx.beginPath(); ctx.arc(torchX, torchY - 10, 9 * fl, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#ffd76a';
-    ctx.beginPath(); ctx.arc(torchX, torchY - 9, 5 * fl, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = 'rgba(255,122,31,0.35)';
-    ctx.beginPath(); ctx.arc(torchX, torchY - 10, 20 * fl, 0, Math.PI * 2); ctx.fill();
-  } else {
-    ctx.fillStyle = '#3a3a3a';
-    ctx.beginPath(); ctx.arc(torchX, torchY - 8, 6, 0, Math.PI * 2); ctx.fill();
+  // --- Craft (keys 1-8, or the panel buttons) ------------------------
+  for (let k = 1; k <= 8; k++) {
+    if (input.pressed(`Digit${k}`)) {
+      const recipe = recipeByKey(String(k));
+      const msg = applyCraft(state, recipe);
+      if (msg) {
+        state.toasts.push(msg);
+        state.sfx.craft();
+      } else {
+        state.toasts.push(`Cannot craft ${recipe.name} yet — check the cost.`);
+      }
+    }
   }
-  // Ayunan serang: busur obor.
-  if (p.swingT > 0) {
-    const prog = 1 - p.swingT / 0.34;
-    ctx.strokeStyle = `rgba(255,190,80,${0.9 - prog * 0.7})`;
-    ctx.lineWidth = 7;
-    ctx.beginPath();
-    ctx.arc(0, -8, 52, -0.9 + prog * 1.8 * p.swingDir, -0.2 + prog * 1.8 * p.swingDir);
-    ctx.stroke();
+
+  // --- Pick up drops lying on the ground ------------------------------
+  for (const pk of state.pickups) {
+    if (Math.hypot(pk.x - p.x, pk.y - p.y) < 30) {
+      p[pk.kind]++;
+      pk.taken = true;
+      state.floats.push({ x: pk.x, y: pk.y - 20, text: `+1 ${pk.kind}`, color: '#ffe9a8', t: 0, life: 0.9 });
+      state.sfx.pickup();
+    }
   }
-  // Animasi gather: membungkuk + partikel handled by effects.
-  if (p.gatherT > 0) {
-    ctx.strokeStyle = 'rgba(255,215,0,0.9)'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(0, -6, 34, -0.6 + t * 4, 0.9 + t * 4); ctx.stroke();
-  }
-  ctx.restore();
+  state.pickups = state.pickups.filter((pk) => !pk.taken && pk.t < 25);
 }

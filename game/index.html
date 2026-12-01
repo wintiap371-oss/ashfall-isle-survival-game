@@ -1,23 +1,168 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ASHFALL ISLE — Survive 3 Nights on a Volcanic Island</title>
+<meta name="description" content="ASHFALL ISLE — survive 3 nights on a volcanic island. Gather, craft, and hold the fire against wraiths, bats and wolves.">
+<link rel="icon" href="data:,">
+<title>ASHFALL ISLE — Survive the Volcano</title>
 <style>
-  html, body { margin: 0; padding: 0; background: #120a14; height: 100%; overflow: hidden; }
-  body { display: flex; align-items: center; justify-content: center; }
-  #wrap { position: relative; width: 1280px; height: 720px; max-width: 100vw; max-height: 100vh; }
-  canvas { display: block; width: 100%; height: 100%; background: #241a33; cursor: crosshair; }
-  #test-results { position: absolute; left: 0; top: 0; color: #fff; font: 12px monospace;
-    background: rgba(0,0,0,0.7); padding: 4px 8px; white-space: pre; display: none; z-index: 5; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #241a12; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #ffe9c4; }
+  #game { display: block; width: 100vw; height: 100vh; touch-action: none; }
+  .panel {
+    position: fixed;
+    background: rgba(42, 28, 16, 0.85);
+    border: 2px solid #6b4a2f;
+    border-radius: 10px;
+    padding: 8px 10px;
+    z-index: 5;
+  }
+  /* Top-left: health and hunger */
+  #hud-tl { top: 12px; left: 12px; width: 250px; }
+  .bar-row { display: flex; align-items: center; gap: 8px; margin: 3px 0; }
+  .bar-label { width: 62px; font-size: 13px; font-weight: 700; }
+  .bar { flex: 1; height: 16px; background: #241a12; border: 1px solid #6b4a2f; border-radius: 8px; overflow: hidden; }
+  .bar > div { height: 100%; transition: width 0.2s; }
+  #hp-fill { background: linear-gradient(#ff6b5e, #d92b20); width: 100%; }
+  #hunger-fill { background: linear-gradient(#ffb347, #e07b00); width: 100%; }
+  .bar-text { width: 86px; font-size: 12px; text-align: right; }
+  /* Top-center: clock and score */
+  #hud-top { top: 12px; left: 50%; transform: translateX(-50%); text-align: center; }
+  #clock { font-size: 16px; font-weight: 700; }
+  #score { font-size: 13px; color: #ffd94a; }
+  /* Top-right: quest log */
+  #quest-panel { top: 12px; right: 12px; width: 260px; }
+  #quest-panel h3 { font-size: 14px; margin-bottom: 6px; color: #ffd94a; }
+  .quest { font-size: 12.5px; padding: 4px 2px; border-top: 1px solid rgba(255, 233, 196, 0.15); }
+  .quest b { display: block; }
+  .quest span { color: #e8cfa0; }
+  .quest em { display: block; font-style: normal; color: #8fe08f; font-size: 11.5px; }
+  .quest.done { opacity: 0.65; }
+  .quest.done b { text-decoration: line-through; }
+  /* Craft panel (right side, toggled) */
+  #craft-toggle {
+    position: fixed; left: 12px; top: 160px; z-index: 6;
+    background: rgba(42, 28, 16, 0.9); color: #ffe9c4;
+    border: 2px solid #6b4a2f; border-radius: 10px;
+    padding: 8px 12px; font-size: 14px; font-weight: 700; cursor: pointer;
+  }
+  #craft-toggle:hover { background: #5d3d22; }
+  #craft-panel {
+    top: 190px; left: 12px; width: 300px; max-height: 70vh;
+    overflow-y: auto; display: none;
+  }
+  #craft-panel.open { display: block; }
+  #craft-panel h3 { font-size: 14px; color: #ffd94a; margin-bottom: 6px; }
+  .craft-btn {
+    display: block; width: 100%; text-align: left;
+    background: rgba(255, 233, 196, 0.08); color: #ffe9c4;
+    border: 1px solid #6b4a2f; border-radius: 8px;
+    padding: 4px 8px; margin: 3px 0; cursor: pointer; font-size: 12.5px;
+  }
+  .craft-btn:hover { background: rgba(255, 217, 74, 0.18); }
+  .craft-btn.cant { opacity: 0.45; }
+  .craft-key {
+    display: inline-block; min-width: 18px; text-align: center;
+    background: #6b4a2f; border-radius: 4px; padding: 1px 4px; margin-right: 4px;
+    font-weight: 700;
+  }
+  .craft-cost { float: right; }
+  .craft-desc { display: block; color: #e8cfa0; font-size: 11px; margin-top: 2px; }
+  .craft-owned { float: right; color: #8fe08f; font-weight: 700; }
+  /* Bottom: inventory */
+  #inv-bar { bottom: 12px; left: 50%; transform: translateX(-50%); text-align: center; }
+  #inv-slots { display: flex; gap: 6px; justify-content: center; }
+  .inv-slot {
+    width: 64px; padding: 5px 2px; background: rgba(0, 0, 0, 0.35);
+    border: 1px solid #6b4a2f; border-radius: 8px; font-size: 12px;
+  }
+  .inv-slot .inv-icon { font-size: 18px; display: block; }
+  .inv-slot .inv-count { font-weight: 700; font-size: 14px; }
+  .inv-slot .inv-name { display: block; font-size: 10.5px; color: #e8cfa0; }
+  #gear { font-size: 12.5px; color: #ffd94a; margin-top: 5px; }
+  /* Prompt + toasts + help */
+  #prompt {
+    position: fixed; bottom: 108px; left: 50%; transform: translateX(-50%);
+    background: rgba(42, 28, 16, 0.9); border: 2px solid #ffd94a; border-radius: 8px;
+    padding: 6px 14px; font-size: 15px; font-weight: 700; z-index: 5; opacity: 0;
+    transition: opacity 0.15s; pointer-events: none;
+  }
+  #toasts { position: fixed; top: 76px; left: 50%; transform: translateX(-50%); z-index: 6; text-align: center; pointer-events: none; }
+  .toast {
+    background: rgba(42, 28, 16, 0.92); border: 1px solid #ffd94a; border-radius: 8px;
+    padding: 5px 12px; margin: 4px 0; font-size: 13.5px; display: inline-block;
+  }
+  #help {
+    position: fixed; bottom: 12px; right: 12px; z-index: 5; font-size: 11.5px;
+    color: #e8cfa0; background: rgba(42, 28, 16, 0.7); border-radius: 8px; padding: 6px 8px;
+    max-width: 300px; line-height: 1.5;
+  }
+  /* Win / lose overlay */
+  #overlay {
+    position: fixed; inset: 0; z-index: 10; display: none;
+    align-items: center; justify-content: center; text-align: center;
+    background: rgba(20, 12, 6, 0.72);
+  }
+  #overlay.show { display: flex; }
+  #overlay h1 { font-size: 42px; margin-bottom: 12px; }
+  #overlay p { font-size: 17px; margin: 6px 0; max-width: 520px; }
+  #overlay .big { font-size: 24px; color: #ffd94a; font-weight: 700; }
+  #overlay.win h1 { color: #ffd94a; }
+  #overlay.lose h1 { color: #ff5a4e; }
 </style>
 </head>
 <body>
-<div id="wrap">
-  <canvas id="game" width="1280" height="720"></canvas>
-  <div id="test-results"></div>
+<canvas id="game"></canvas>
+
+<div id="hud-tl" class="panel">
+  <div class="bar-row"><span class="bar-label">❤️ Health</span><div class="bar"><div id="hp-fill"></div></div><span class="bar-text" id="hp-text">100 / 100</span></div>
+  <div class="bar-row"><span class="bar-label">🍖 Hunger</span><div class="bar"><div id="hunger-fill"></div></div><span class="bar-text" id="hunger-text">100 / 100</span></div>
 </div>
-<script type="module" src="./src/game.js"></script>
+
+<div id="hud-top" class="panel">
+  <div id="clock">☀ Day 1 · 00:00</div>
+  <div id="score">Score 0</div>
+</div>
+
+<div id="quest-panel" class="panel">
+  <h3>📜 Quests</h3>
+  <div id="quest-list"></div>
+</div>
+
+<button id="craft-toggle" type="button">🔨 Craft [C]</button>
+<div id="craft-panel" class="panel">
+  <h3>🔨 Craft — press 1–8 or click</h3>
+  <div id="craft-list"></div>
+</div>
+
+<div id="inv-bar" class="panel">
+  <div id="inv-slots">
+    <div class="inv-slot" id="inv-wood"><span class="inv-icon">🪵</span><span class="inv-count">0</span><span class="inv-name">Wood</span></div>
+    <div class="inv-slot" id="inv-stone"><span class="inv-icon">🪨</span><span class="inv-count">0</span><span class="inv-name">Stone</span></div>
+    <div class="inv-slot" id="inv-berry"><span class="inv-icon">🫐</span><span class="inv-count">0</span><span class="inv-name">Berry</span></div>
+    <div class="inv-slot" id="inv-fiber"><span class="inv-icon">🌾</span><span class="inv-count">0</span><span class="inv-name">Fiber</span></div>
+    <div class="inv-slot" id="inv-flint"><span class="inv-icon">⛏️</span><span class="inv-count">0</span><span class="inv-name">Flint</span></div>
+    <div class="inv-slot" id="inv-herb"><span class="inv-icon">🌿</span><span class="inv-count">0</span><span class="inv-name">Herbs</span></div>
+    <div class="inv-slot" id="inv-stew"><span class="inv-icon">🍲</span><span class="inv-count">0</span><span class="inv-name">Stew</span></div>
+    <div class="inv-slot" id="inv-bandage"><span class="inv-icon">🩹</span><span class="inv-count">0</span><span class="inv-name">Bandage</span></div>
+  </div>
+  <div id="gear">No gear yet — craft a torch!</div>
+</div>
+
+<div id="prompt">Press E</div>
+<div id="toasts"></div>
+
+<div id="help">
+  <b>ASHFALL ISLE</b> — survive 3 nights!<br>
+  WASD move · Click / Space attack · E gather<br>
+  1–8 craft · F eat berry · G eat stew · H bandage<br>
+  C craft menu · R restart · M mute · P pause
+</div>
+
+<div id="overlay"></div>
+
+<script type="module" src="./src/main.js"></script>
 </body>
 </html>

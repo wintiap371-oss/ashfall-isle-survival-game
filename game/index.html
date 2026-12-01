@@ -1,111 +1,23 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" href="data:,">
-<title>ASHFALL ISLE — Bertahan 3 Malam</title>
+<title>ASHFALL ISLE — Survive 3 Nights on a Volcanic Island</title>
 <style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { background: #171310; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #f2e8d5; display: flex; align-items: center; justify-content: center; min-height: 100vh; }
-  #wrap { position: relative; width: 1280px; max-width: 100vw; aspect-ratio: 16 / 9; }
-  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; background: #8a7a63; }
-  .panel { position: absolute; background: rgba(24, 18, 12, 0.85); border: 2px solid #6b5232; border-radius: 10px; padding: 10px 12px; }
-  /* HUD kiri atas */
-  #hud-stats { top: 12px; left: 12px; width: 300px; }
-  #hud-stats h1 { font-size: 20px; letter-spacing: 2px; color: #ffd23f; margin-bottom: 2px; }
-  #hud-stats .sub { font-size: 12px; color: #d8c9a8; margin-bottom: 8px; }
-  .bar-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 13px; font-weight: 700; }
-  .bar-row .lbl { width: 62px; }
-  .bar { flex: 1; height: 14px; background: #3a2c1e; border-radius: 7px; overflow: hidden; border: 1px solid #6b5232; }
-  .bar > div { height: 100%; transition: width 0.2s; }
-  #health-bar { background: #e0392e; }
-  #hunger-bar { background: #ff9f43; }
-  .bar-row .num { width: 30px; text-align: right; }
-  #clock-line { display: flex; justify-content: space-between; margin-top: 8px; font-size: 13px; font-weight: 700; }
-  #clock-label.day { color: #ffd23f; }
-  #clock-label.night { color: #c9b8ff; }
-  /* Misi kanan atas */
-  #hud-missions { top: 12px; right: 12px; width: 250px; font-size: 13px; }
-  #hud-missions h2 { font-size: 13px; color: #ffd23f; margin-bottom: 6px; letter-spacing: 1px; }
-  .mission { padding: 2px 0; color: #e8dcc0; }
-  .mission.done { color: #7ee081; text-decoration: line-through; }
-  /* Inventory bawah */
-  #hud-inventory { bottom: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; padding: 8px 14px; }
-  .slot { display: flex; flex-direction: column; align-items: center; min-width: 64px; font-size: 12px; font-weight: 700; }
-  .slot .dot { width: 18px; height: 18px; border-radius: 4px; margin-bottom: 3px; border: 1px solid rgba(255,255,255,0.35); }
-  .dot.wood { background: #8a5a2e; } .dot.stone { background: #9a9a9a; }
-  .dot.berry { background: #ff3b3b; } .dot.torch { background: #ffb31a; }
-  .slot .cnt { font-size: 16px; }
-  /* Menu craft kanan */
-  #craft-panel { top: 150px; right: 12px; width: 250px; display: none; }
-  #craft-panel.open { display: block; }
-  #craft-panel h2 { font-size: 13px; color: #ffd23f; margin-bottom: 8px; letter-spacing: 1px; }
-  .craft-btn { display: block; width: 100%; text-align: left; background: #3a2c1e; color: #f2e8d5; border: 1px solid #6b5232; border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; cursor: pointer; font-family: inherit; }
-  .craft-btn:hover { background: #4a3826; }
-  .craft-btn.cant { opacity: 0.55; }
-  .craft-btn b { display: block; font-size: 14px; }
-  .craft-btn .cost { display: block; font-size: 12px; color: #ffd23f; margin-top: 2px; }
-  .craft-btn .cdesc { display: block; font-size: 11px; color: #d8c9a8; margin-top: 2px; }
-  /* Toast */
-  #toast { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); background: rgba(24,18,12,0.9); border: 1px solid #6b5232; border-radius: 8px; padding: 8px 16px; font-size: 14px; font-weight: 700; color: #ffe9a8; opacity: 0; transition: opacity 0.25s; pointer-events: none; }
-  #toast.show { opacity: 1; }
-  /* Hint kontrol */
-  #hint { position: absolute; bottom: 12px; left: 12px; font-size: 12px; color: #e8dcc0; background: rgba(24,18,12,0.75); border-radius: 8px; padding: 7px 10px; line-height: 1.6; }
-  #hint b { color: #ffd23f; }
-  /* Overlay menang/kalah */
-  #overlay { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(10, 8, 14, 0.72); z-index: 10; }
-  #overlay.show { display: flex; }
-  #overlay .card { background: #241b12; border: 2px solid #6b5232; border-radius: 14px; padding: 28px 36px; text-align: center; max-width: 520px; }
-  #overlay-title { font-size: 34px; letter-spacing: 3px; margin-bottom: 10px; }
-  #overlay-title.win { color: #7ee081; }
-  #overlay-title.lose { color: #ff5a5a; }
-  #overlay-text { font-size: 15px; line-height: 1.5; margin-bottom: 14px; }
-  #overlay-score { font-size: 14px; font-weight: 700; color: #ffd23f; margin-bottom: 16px; }
-  #overlay .restart { font-size: 13px; color: #d8c9a8; }
-  #overlay .restart b { color: #ffd23f; }
+  html, body { margin: 0; padding: 0; background: #120a14; height: 100%; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  #wrap { position: relative; width: 1280px; height: 720px; max-width: 100vw; max-height: 100vh; }
+  canvas { display: block; width: 100%; height: 100%; background: #241a33; cursor: crosshair; }
+  #test-results { position: absolute; left: 0; top: 0; color: #fff; font: 12px monospace;
+    background: rgba(0,0,0,0.7); padding: 4px 8px; white-space: pre; display: none; z-index: 5; }
 </style>
 </head>
 <body>
 <div id="wrap">
   <canvas id="game" width="1280" height="720"></canvas>
-
-  <div id="hud-stats" class="panel">
-    <h1>ASHFALL ISLE</h1>
-    <div class="sub">Pulau vulkanik — bertahan 3 malam</div>
-    <div class="bar-row"><span class="lbl">Health</span><div class="bar"><div id="health-bar" style="width:100%"></div></div><span class="num" id="health-num">100</span></div>
-    <div class="bar-row"><span class="lbl">Hunger</span><div class="bar"><div id="hunger-bar" style="width:100%"></div></div><span class="num" id="hunger-num">100</span></div>
-    <div id="clock-line"><span id="day-label">Hari 1 / 3</span><span id="clock-label" class="day">SIANG 06:00</span><span id="score-label">Skor 0</span></div>
-  </div>
-
-  <div id="hud-missions" class="panel">
-    <h2>MISI</h2>
-    <div id="missions"></div>
-  </div>
-
-  <div id="craft-panel" class="panel">
-    <h2>CRAFT — tekan C untuk tutup</h2>
-    <div id="craft-list"></div>
-  </div>
-
-  <div id="toast"></div>
-
-  <div id="hud-inventory" class="panel">
-    <div class="slot"><span class="dot wood"></span>KAYU<span class="cnt" id="inv-wood">0</span></div>
-    <div class="slot"><span class="dot stone"></span>BATU<span class="cnt" id="inv-stone">0</span></div>
-    <div class="slot"><span class="dot berry"></span>BERRY<span class="cnt" id="inv-berry">2</span></div>
-    <div class="slot"><span class="dot torch"></span>OBOR<span class="cnt" id="inv-torch">1</span></div>
-  </div>
-
-  <div id="hint"><b>WASD</b> gerak &nbsp; <b>E</b> gather &nbsp; <b>Klik/Space</b> serang<br><b>1/2/3</b> craft &nbsp; <b>4</b> makan berry &nbsp; <b>C</b> menu craft &nbsp; <b>R</b> restart</div>
-
-  <div id="overlay"><div class="card">
-    <div id="overlay-title" class="win">KAMU BERTAHAN!</div>
-    <div id="overlay-text"></div>
-    <div id="overlay-score"></div>
-    <div class="restart">Tekan <b>R</b> untuk main lagi</div>
-  </div></div>
+  <div id="test-results"></div>
 </div>
-<script type="module" src="./src/main.js"></script>
+<script type="module" src="./src/game.js"></script>
 </body>
 </html>

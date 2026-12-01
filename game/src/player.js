@@ -1,130 +1,129 @@
-// player.js — gerak, serang (ayun obor), gather, makan berry.
-import { nearestResource, resourceLabel, WORLD_W, WORLD_H, ISLAND } from './world.js';
-import { sfx } from './audio.js';
+// player.js — karakter castaway: gerak, animasi, serang obor, gather, damage.
+// Karakter digambar BESAR (1,6x dari v1) agar langsung jadi pusat perhatian.
 
-export function createPlayer() {
+export const PLAYER_SPEED = 215;
+export const PLAYER_RADIUS = 24;
+
+export function createCastawayPlayer(x, y) {
   return {
-    x: ISLAND.x, y: ISLAND.y + 40,
-    fx: 1, fy: 0, // arah hadap
-    speed: 190,
-    swing: 0,      // sisa waktu animasi ayunan
-    swingCd: 0,    // cooldown serang
-    moving: false,
-    bob: 0,
-    torch: true,
+    x, y, vx: 0, vy: 0, face: 1, moving: false,
+    animT: 0, swingT: 0, swingDir: 1, gatherT: 0, hurtT: 0,
+    torchOn: true, torchFuel: 100, attackCooldown: 0
   };
 }
 
-export function addFloater(state, x, y, txt, color) {
-  state.floaters.push({ x, y, txt, color, t: 0, life: 1.1 });
-}
-
-export function updatePlayer(state, dt, mv) {
+export function updateCastawayPlayer(state, dt) {
   const p = state.player;
-  p.swing = Math.max(0, p.swing - dt);
-  p.swingCd = Math.max(0, p.swingCd - dt);
-  p.moving = mv.x !== 0 || mv.y !== 0;
-  if (p.moving) {
-    p.fx = mv.x; p.fy = mv.y;
-    const len = Math.hypot(p.fx, p.fy) || 1;
-    p.fx /= len; p.fy /= len;
-    p.x += mv.x * p.speed * dt;
-    p.y += mv.y * p.speed * dt;
-    p.bob += dt * 10;
-  }
-  // Batasi di dalam pulau (elips)
-  const dx = (p.x - ISLAND.x) / ISLAND.rx;
-  const dy = (p.y - ISLAND.y) / ISLAND.ry;
-  const d = Math.hypot(dx, dy);
-  if (d > 0.97) {
-    p.x = ISLAND.x + (dx / d) * ISLAND.rx * 0.97;
-    p.y = ISLAND.y + (dy / d) * ISLAND.ry * 0.97;
-  }
-  p.x = Math.max(40, Math.min(WORLD_W - 40, p.x));
-  p.y = Math.max(40, Math.min(WORLD_H - 40, p.y));
-}
-
-export function attack(state) {
-  const p = state.player;
-  if (p.swingCd > 0 || state.over || state.won) return;
-  p.swing = 0.28;
-  p.swingCd = 0.42;
-  sfx.swing();
-  const range = 95;
-  const hitArc = 1.9; // radian
-  for (const w of state.wraiths) {
-    const dx = w.x - p.x, dy = w.y - p.y;
-    const dist = Math.hypot(dx, dy);
-    if (dist > range + 18) continue;
-    const ang = Math.atan2(dy, dx);
-    const fa = Math.atan2(p.fy, p.fx);
-    let diff = Math.abs(ang - fa);
-    if (diff > Math.PI) diff = Math.PI * 2 - diff;
-    if (diff > hitArc / 2 && dist > 30) continue;
-    w.hp -= 10;
-    w.kx = dx / (dist || 1) * 160; w.ky = dy / (dist || 1) * 160; // knockback
-    addFloater(state, w.x, w.y - 34, '-10', '#ffd23f');
-    sfx.hit();
-    if (w.hp <= 0) killWraith(state, w);
+  if (state.over) return;
+  const k = state.keys;
+  let mx = 0, my = 0;
+  if (k['KeyW'] || k['ArrowUp']) my -= 1;
+  if (k['KeyS'] || k['ArrowDown']) my += 1;
+  if (k['KeyA'] || k['ArrowLeft']) mx -= 1;
+  if (k['KeyD'] || k['ArrowRight']) mx += 1;
+  const len = Math.hypot(mx, my) || 1;
+  p.moving = (mx !== 0 || my !== 0);
+  p.vx = (mx / len) * PLAYER_SPEED;
+  p.vy = (my / len) * PLAYER_SPEED;
+  p.x += p.vx * dt;
+  p.y += p.vy * dt;
+  p.x = Math.max(60, Math.min(2540, p.x));
+  p.y = Math.max(330, Math.min(1840, p.y));
+  if (mx !== 0) p.face = mx > 0 ? 1 : -1;
+  p.animT += dt * (p.moving ? 11 : 4);
+  if (p.swingT > 0) p.swingT -= dt;
+  if (p.gatherT > 0) p.gatherT -= dt;
+  if (p.hurtT > 0) p.hurtT -= dt;
+  if (p.attackCooldown > 0) p.attackCooldown -= dt;
+  if (p.torchOn && p.torchFuel > 0) {
+    p.torchFuel -= dt * 0.55;
+    if (p.torchFuel <= 0) { p.torchFuel = 0; p.torchOn = false; }
   }
 }
 
-export function killWraith(state, w) {
-  w.dead = true;
-  state.kills++;
-  state.inv.berry += 1;
-  state.score += 25;
-  addFloater(state, w.x, w.y - 52, '+1 Berry', '#ff5a5a');
-  sfx.wraithDie();
-}
-
-export function tryGather(state) {
+export function playerTorchSwing(state) {
   const p = state.player;
-  const r = nearestResource(state, p.x, p.y, 85);
-  if (!r) return false;
-  r.alive = false;
-  r.respawn = 30;
-  let gain = 0, label = '';
-  if (r.type === 'tree') { state.inv.wood += 2; gain = 2; label = 'Kayu'; }
-  else if (r.type === 'rock') { state.inv.stone += 2; gain = 2; label = 'Batu'; }
-  else { state.inv.berry += 3; gain = 3; label = 'Berry'; }
-  state.gathered++;
-  state.score += 5;
-  addFloater(state, r.x, r.y - 30, `+${gain} ${label}`, '#ffe9a8');
-  sfx.pickup();
+  if (state.over || p.attackCooldown > 0) return false;
+  p.swingT = 0.34; p.attackCooldown = 0.42;
+  p.swingDir = p.face;
   return true;
 }
 
-export function eatBerry(state) {
-  if (state.inv.berry <= 0) { setMsg(state, 'Tidak ada Berry! Kumpulkan dari semak.'); return false; }
-  if (state.hunger >= 100) { setMsg(state, 'Lapar sudah penuh.'); return false; }
-  state.inv.berry -= 1;
-  state.hunger = Math.min(100, state.hunger + 25);
-  addFloater(state, state.player.x, state.player.y - 44, '+25 Lapar', '#ff9f43');
-  sfx.eat();
-  return true;
+export function playerTakeDamage(state, amount) {
+  const p = state.player;
+  if (state.over || p.hurtT > 0.25) return;
+  p.hurtT = 0.6;
+  state.health = Math.max(0, state.health - amount);
+  state.shake = Math.max(state.shake, 7);
+  state.flash = 0.45;
 }
 
-export function setMsg(state, txt) {
-  state.msg = txt; state.msgT = 3;
-}
-
-export function updateVitals(state, dt) {
-  // Lapar turun lebih cepat di malam hari
-  const night = state.dayTime >= 75;
-  state.hunger = Math.max(0, state.hunger - (night ? 2 : 1) * dt);
-  const nearShelter = state.buildings.some(
-    (b) => b.type === 'shelter' && Math.hypot(b.x - state.player.x, b.y - state.player.y) < 130
-  );
-  if (state.hunger <= 0) {
-    state.health = Math.max(0, state.health - 2 * dt);
+export function drawCastawayPlayer(ctx, state, cam, t) {
+  const p = state.player;
+  const sx = p.x - cam.x, sy = p.y - cam.y;
+  const bob = p.moving ? Math.sin(p.animT) * 3 : Math.sin(p.animT * 0.7) * 1.2;
+  const hurt = p.hurtT > 0;
+  ctx.save();
+  ctx.translate(sx, sy);
+  if (hurt && Math.floor(t * 18) % 2 === 0) ctx.globalAlpha = 0.45;
+  // Bayangan.
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.beginPath(); ctx.ellipse(0, 20, 22, 8, 0, 0, Math.PI * 2); ctx.fill();
+  // Kaki (animasi jalan).
+  const step = p.moving ? Math.sin(p.animT) * 7 : 0;
+  ctx.fillStyle = '#3a2412';
+  ctx.fillRect(-11 + step, 8, 9, 14);
+  ctx.fillRect(2 - step, 8, 9, 14);
+  // Badan: tunik cokelat hangat + sabuk.
+  ctx.fillStyle = '#8a5a2b';
+  ctx.beginPath();
+  ctx.moveTo(-17, -16); ctx.quadraticCurveTo(0, -24 + bob * 0.4, 17, -16);
+  ctx.lineTo(15, 10); ctx.lineTo(-15, 10); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#5a3a1e';
+  ctx.fillRect(-16, -2, 32, 5);
+  ctx.fillStyle = '#ffd76a';
+  ctx.fillRect(-4, -2, 8, 5);
+  // Kepala + rambut + bandana merah (ciri khas).
+  ctx.fillStyle = '#e8b98a';
+  ctx.beginPath(); ctx.arc(0, -26 + bob * 0.4, 12, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#2e1a0c';
+  ctx.beginPath(); ctx.arc(0, -29 + bob * 0.4, 12, Math.PI, 0); ctx.fill();
+  ctx.fillStyle = '#d92b2b';
+  ctx.fillRect(-12, -32 + bob * 0.4, 24, 5);
+  ctx.fillRect(10 * p.face, -32 + bob * 0.4, 9, 4);
+  // Mata (menghadap arah gerak).
+  ctx.fillStyle = '#1a1210';
+  ctx.beginPath(); ctx.arc(4 * p.face, -26 + bob * 0.4, 2, 0, Math.PI * 2); ctx.fill();
+  // Lengan + obor (selalu di tangan, cahaya oranye).
+  const armSwing = p.swingT > 0 ? Math.sin((0.34 - p.swingT) / 0.34 * Math.PI) * 1.1 : 0;
+  const torchX = 20 * p.face, torchY = -12 + bob * 0.4 - armSwing * 8;
+  ctx.strokeStyle = '#6b4423'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(8 * p.face, -12 + bob * 0.4); ctx.lineTo(torchX, torchY); ctx.stroke();
+  if (p.torchOn) {
+    const fl = 1 + Math.sin(t * 9) * 0.18 + Math.sin(t * 23) * 0.08;
+    ctx.fillStyle = '#ff7a1f';
+    ctx.beginPath(); ctx.arc(torchX, torchY - 10, 9 * fl, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffd76a';
+    ctx.beginPath(); ctx.arc(torchX, torchY - 9, 5 * fl, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,122,31,0.35)';
+    ctx.beginPath(); ctx.arc(torchX, torchY - 10, 20 * fl, 0, Math.PI * 2); ctx.fill();
   } else {
-    if (state.hunger > 70) state.health = Math.min(100, state.health + 1 * dt);
-    if (nearShelter) state.health = Math.min(100, state.health + 2 * dt);
+    ctx.fillStyle = '#3a3a3a';
+    ctx.beginPath(); ctx.arc(torchX, torchY - 8, 6, 0, Math.PI * 2); ctx.fill();
   }
-  if (state.health <= 0 && !state.over) {
-    state.over = true;
-    state.overReason = 'Kesehatanmu habis di Ashfall Isle.';
-    sfx.lose();
+  // Ayunan serang: busur obor.
+  if (p.swingT > 0) {
+    const prog = 1 - p.swingT / 0.34;
+    ctx.strokeStyle = `rgba(255,190,80,${0.9 - prog * 0.7})`;
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.arc(0, -8, 52, -0.9 + prog * 1.8 * p.swingDir, -0.2 + prog * 1.8 * p.swingDir);
+    ctx.stroke();
   }
+  // Animasi gather: membungkuk + partikel handled by effects.
+  if (p.gatherT > 0) {
+    ctx.strokeStyle = 'rgba(255,215,0,0.9)'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(0, -6, 34, -0.6 + t * 4, 0.9 + t * 4); ctx.stroke();
+  }
+  ctx.restore();
 }
